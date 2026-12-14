@@ -1,3 +1,5 @@
+import { loadProfile, VideoSettings } from "./VideoSettings";
+import { DesktopVideo } from "./DesktopVideo";
 import { ComputerControls, ComputerTakeover, ComputerKeyboard } from "./ComputerControls";
 import { t as ui } from "./i18n";
 import React, { useEffect, useRef, useState } from "react";
@@ -28,6 +30,11 @@ export function RemoteDesktop({
   onStopReady,
   controlsVisible = true,
 }: Props) {
+  const [videoProfile,setVideoProfile] = useState(loadProfile);
+  const [videoEnabled,setVideoEnabled] = useState(false);
+  const [audioEnabled,setAudioEnabled] = useState(false);
+  const [mediaStatus,setMediaStatus] = useState("");
+  const [foreground,setForeground] = useState(!document.hidden);
   const [rememberCredentials, setRememberCredentials] = useState(false);
   const [savedCredentials, setSavedCredentials] = useState(false);
   const [credentialStorage, setCredentialStorage] = useState(false);
@@ -80,6 +87,7 @@ export function RemoteDesktop({
     onCloseRef = useRef(onClose);
   postRef.current = post;
   onCloseRef.current = onClose;
+  const mediaPost = React.useCallback((path:string,data:object,signal?:AbortSignal)=>postRef.current(path,data,signal),[]);
   const termination = useRef<Promise<unknown>>(Promise.resolve());
   const inlineSurface = useRef<HTMLElement>(null);
   const closeRef = useRef<() => Promise<void>>(async () => {});
@@ -115,6 +123,8 @@ export function RemoteDesktop({
     generation.current++;
     const previous = session.current;
     session.current = null;
+    setVideoEnabled(false);
+    setAudioEnabled(false);
     renewable.current = false;
     rfb.current?.releaseInput();
     rfb.current?.blur();
@@ -131,7 +141,7 @@ export function RemoteDesktop({
   useEffect(() => {
     const leave = () => disconnect();
     window.addEventListener("pagehide", leave);
-    const visibility = () => rfb.current?.setStreamVisible(visibleRef.current && !document.hidden);
+    const visibility = () => { setForeground(!document.hidden); rfb.current?.setStreamVisible(visibleRef.current && !document.hidden); };
     document.addEventListener("visibilitychange", visibility);
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -450,6 +460,12 @@ export function RemoteDesktop({
                 {ui(mode==="auto"?"自动":mode==="high"?"高清优先":"连接优先")}
               </button>)}
             </div>
+            {stage === "live" && <div className="control-segments">
+              <button aria-pressed={videoEnabled} onClick={() => {setVideoEnabled(!videoEnabled);setAudioEnabled(false);}}>WebRTC</button>
+              {videoEnabled && <button aria-pressed={audioEnabled} onClick={()=>setAudioEnabled(!audioEnabled)}>{ui("系统声音")}</button>}
+            </div>}
+            {stage === "live" && videoEnabled &&
+              <VideoSettings profile={videoProfile} change={setVideoProfile}/>}
             {!capture.desktop&&<><span className="control-label">{ui("手机操作")}</span>
               <div className="control-segments" role="group" aria-label={ui("手机操作方式")}>
                 <button aria-pressed={inputMode==="trackpad"} onClick={()=>setInputMode("trackpad")}>{ui("触控板")}</button>
@@ -464,7 +480,7 @@ export function RemoteDesktop({
           </div>
         </div>
       </div>
-      {stage === "live" && <p className="desktop-status" role="status">{unstable ? ui("连接不稳定") : quality === 0 ? ui("低带宽") : quality === 2 ? ui("高清画质") : ui("自动画质")}</p>}
+      {stage === "live" && <p className="desktop-status" role="status">{mediaStatus.startsWith("WebRTC") ? mediaStatus : mediaStatus==="connecting" ? ui("正在连接视频") : mediaStatus==="fallback" ? ui("已回退至屏幕共享") : unstable ? ui("连接不稳定") : quality === 0 ? ui("低带宽") : quality === 2 ? ui("高清画质") : ui("自动画质")}</p>}
       </ComputerControls>
       <p className="desktop-privacy">
         {capture.desktop
@@ -497,6 +513,9 @@ export function RemoteDesktop({
           resetKey={stage}
         >
           <div className="desktop-screen" ref={screen} />
+          {videoEnabled && visible && foreground && !locked && stage==="live" && session.current && rfb.current && screen.current &&
+            <DesktopVideo profile={videoProfile} client={rfb.current} screen={screen.current} post={mediaPost} clientId={clientId}
+              ticket={session.current.ticket} audio={audioEnabled} status={setMediaStatus}/>}
         </RemoteSurface>
       </div>
       {stage === "credentials" && (

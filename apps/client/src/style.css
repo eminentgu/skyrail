@@ -4016,6 +4016,9 @@ main, .desktop-view main { max-width: none; padding-bottom: 10px; }
 .computer-minimize:hover {background:var(--accent-soft);}
 .computer-control-group {padding-top:12px;margin-top:12px;border-top:1px solid var(--line);}
 .control-label {display:block;font-size:10px;color:var(--muted);margin:0 0 6px;font-weight:600;}
+.video-settings {display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:6px;margin-bottom:10px;}
+.video-settings label {font-size:11px;color:var(--muted);min-width:0;}
+.video-settings select {display:block;width:100%;min-height:38px;margin-top:4px;padding:0 4px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:9px;font:inherit;font-size:13px;}
 .control-segments {display:flex;gap:3px;background:var(--surface);padding:3px;border-radius:10px;margin-bottom:10px;}
 .control-segments > button {flex:1;min-width:0;min-height:36px;padding:5px 4px;font-size:11px;white-space:nowrap;border-radius:7px;}
 .control-segments > button[aria-pressed="true"] {background:var(--accent-soft);color:var(--ink);}
