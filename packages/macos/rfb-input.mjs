@@ -110,6 +110,7 @@ export class RFBInputGate extends Transform {
         type = choice[0];
       if (!this.types.includes(type) || ![1, 2, 30].includes(type))
         throw Error("Unsupported RFB authentication");
+      this.passwordAuth = type === 30 || type === 2;
       this.push(choice);
       this.cs = type === 1 ? "init" : "auth";
       this.ss = type === 30 ? "ard" : type === 2 ? "challenge" : "result";

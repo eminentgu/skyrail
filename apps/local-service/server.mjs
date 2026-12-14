@@ -22,6 +22,7 @@ import {prepareSession} from '../../packages/codex/session.mjs';
 import {readSession,applySession,messagesFromTurns} from '../../packages/codex/history.mjs';
 import {MacStream} from '../../packages/macos/stream.mjs';
 import {MacPower} from '../../packages/macos/power.mjs';
+import {mediaRequest} from '../../packages/media/index.mjs';
 import {DesktopConsole,probeDesktop,rejectUpgrade} from '../../packages/macos/desktop.mjs';
 import {OfficialComputerClient} from '../../packages/computer/official-client.mjs';
 import {OfficialComputerAgent} from '../../packages/computer/official-agent.mjs';
@@ -328,6 +329,7 @@ const server=http.createServer(async(req,res)=>{
  if(url.pathname==='/v1/desktop/credentials')return json(res,200,await desktopCredentialRequest(desktop,desktopCredentials,'read',body));
  if(url.pathname==='/v1/desktop/credentials/save')return json(res,200,await desktopCredentialRequest(desktop,desktopCredentials,'save',body));
  if(url.pathname==='/v1/desktop/credentials/forget')return json(res,200,await desktopCredentials.forget());
+ if(url.pathname==='/v1/desktop/media')return json(res,200,await mediaRequest(desktop,()=>mac.readStatus(),root,body));
  if(url.pathname==='/v1/desktop/start')return json(res,200,await desktop.start(body.clientId,{replace:body.replace===true,mode:body.mode||'human'}));
  if(url.pathname==='/v1/desktop/renew')return json(res,200,desktop.renew(body.clientId,body.ticket));
  if(url.pathname==='/v1/desktop/stop'){desktop.stop(body.clientId,body.ticket);return json(res,200,{ok:true})}

@@ -11,6 +11,7 @@ export default class DesktopRFB extends RFB {
     this._gestures.detach();
   }
   _disconnect() {
+    this._cancelActivity();
     clearTimeout(this._skyrailRequestTimer);
     this._skyrailRequestTimer = null;
     super._disconnect();
@@ -37,10 +38,19 @@ export default class DesktopRFB extends RFB {
     if (this._supportsContinuousUpdates)
       RFB.messages.enableContinuousUpdates(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);
   }
+  setVideoActive(active) {
+    this._videoActive = active;
+    this._cancelActivity();
+    clearTimeout(this._skyrailRequestTimer);
+    this._skyrailRequestTimer = null;
+    if (!active && this._skyrailVisible !== false && this._rfbConnectionState === "connected")
+      RFB.messages.fbUpdateRequest(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);
+  }
   setStreamVisible(visible) {
     this._skyrailVisible = visible;
     if (visible) this._requestFrame();
     else {
+      this._cancelActivity();
       clearTimeout(this._skyrailRequestTimer);
       this._skyrailRequestTimer = null;
     }
@@ -74,15 +84,49 @@ export default class DesktopRFB extends RFB {
       detail: { level, encoding: this._skyrailEncoding ?? null },
     }));
   }
+  _cancelActivity() {
+    clearTimeout(this._moveTimer);
+    clearTimeout(this._settleTimer);
+    this._moveTimer = this._settleTimer = this._pendingMove = null;
+    this._activeUntil = 0;
+  }
+  _activity() {
+    if (this._videoActive || this._skyrailVisible === false || this._skyrailProfile?.level === 0 ||
+        this._skyrailMode === "smooth" ||
+        performance.now() < (this._skyrailCongestedUntil || 0)) return;
+    if (!this._settleTimer && this._skyrailRequestTimer) {
+      clearTimeout(this._skyrailRequestTimer);
+      this._skyrailRequestTimer = null;
+      this._activeUntil = performance.now() + 350;
+      this._requestFrame();
+    }
+    this._activeUntil = performance.now() + 350;
+    clearTimeout(this._settleTimer);
+    this._settleTimer = setTimeout(() => {
+      this._settleTimer = null;
+      if (this._rfbConnectionState !== "connected" || this._skyrailVisible === false ||
+          this._skyrailMode === "smooth" || performance.now() < (this._skyrailCongestedUntil || 0) ||
+          this._skyrailFrameStarted != null || this._refreshPending ||
+          performance.now() < (this._nextRefresh || 0)) return;
+      // An idle server may hold an incremental request until something changes.
+      // One bounded non-incremental refresh repaints even unchanged text.
+      clearTimeout(this._skyrailRequestTimer);
+      this._skyrailRequestTimer = null;
+      this._refreshPending = true;
+      this._nextRefresh = performance.now() + 3000;
+      this.qualityLevel = 8;
+      RFB.messages.fbUpdateRequest(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);
+    }, 380);
+  }
   _requestFrame() {
-    if (this._skyrailRequestTimer || this._skyrailVisible === false ||
+    if (this._videoActive || this._skyrailRequestTimer || this._skyrailVisible === false ||
         this._rfbConnectionState !== "connected") return;
     const level = this._skyrailProfile?.level ?? 1;
     this._skyrailRequestTimer = setTimeout(() => {
       this._skyrailRequestTimer = null;
       if (this._skyrailVisible === false || this._rfbConnectionState !== "connected") return;
       RFB.messages.fbUpdateRequest(this._sock, true, 0, 0, this._fbWidth, this._fbHeight);
-    }, desktopProfiles[level].interval);
+    }, level > 0 && performance.now() < this._activeUntil ? 12 : desktopProfiles[level].interval);
   }
   _handleRect() {
     if (this._FBU.encoding >= 0) this._skyrailEncoding = this._FBU.encoding;
@@ -92,6 +136,7 @@ export default class DesktopRFB extends RFB {
     this._skyrailFrameStarted ??= performance.now();
     const complete = super._framebufferUpdate();
     if (complete) {
+      this._refreshPending = false;
       const elapsed = performance.now() - this._skyrailFrameStarted;
       this._skyrailFrameStarted = undefined;
       if ((this._skyrailMode ?? "auto") === "auto") {
@@ -108,6 +153,25 @@ export default class DesktopRFB extends RFB {
   }
   sendPointer(input) {
     if (this._rfbConnectionState !== "connected" || this._viewOnly) return;
+    if (!Number.isFinite(input.x) || !Number.isFinite(input.y)) return;
+    this._activity();
+    if (input.kind === "move" && !this._surfaceMask && !input.dragging) {
+      this._pendingMove = input;
+      this._moveTimer ??= setTimeout(() => {
+        this._moveTimer = null;
+        const latest = this._pendingMove;
+        this._pendingMove = null;
+        if (latest && !this._viewOnly && this._rfbConnectionState === "connected")
+          this._writePointer(latest);
+      }, 12);
+      return;
+    }
+    // Every button and wheel packet carries its own absolute position.
+    clearTimeout(this._moveTimer);
+    this._moveTimer = this._pendingMove = null;
+    this._writePointer(input);
+  }
+  _writePointer(input) {
     const { x, y, kind, button = 0, deltaX = 0, deltaY = 0 } = input;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const px = Math.max(
@@ -153,5 +217,6 @@ export default class DesktopRFB extends RFB {
         y: this._surfaceY ?? 0.5,
       });
     this._surfaceMask = 0;
+    this._cancelActivity();
   }
 }

@@ -146,3 +146,47 @@ test("manual high and connection-first modes stay fixed across congestion and re
  assert.equal(f.client._skyrailProfile.level,0);assert.equal(f.client._qualityLevel,0);
  f.client.setStreamMode('auto');assert.equal(f.client._skyrailProfile.level,1);
 });
+
+test("hover sends only the newest position and never replays it after a drag or release",()=>{
+ const f=fixture(), packets=[];
+ f.FakeRFB.messages.pointerEvent=(_,x,y,mask)=>packets.push([x,y,mask]);
+ const send=(kind,x)=>f.client.sendPointer({kind,x,y:0});
+ for(let i=0;i<100;i++)send("move",i/100);
+ assert.equal(packets.length,0);
+ f.flush();
+ assert.deepEqual(packets,[[1900,0,0]]);
+ send("move",0);send("down",1);send("move",0.5);send("up",0);
+ send("move",1);f.client.releasePointer();f.flush();
+ assert.deepEqual(packets.slice(1),[[1919,0,1],[960,0,1],[0,0,0]]);
+});
+
+test("interaction shortens the next request and idle text gets one bounded full refresh",()=>{
+ const f=fixture();
+ f.FakeRFB.messages.pointerEvent=()=>{};
+ f.client._normalMsg();
+ f.client.sendPointer({kind:"scroll",x:0,y:0,deltaY:20});
+ assert.deepEqual([...f.timers.values()].map(t=>t.delay),[12,380]);
+ f.flush();
+ assert.deepEqual(f.requests.map(r=>r[1]),[true,false]);
+ assert.equal(f.client._qualityLevel,8);
+ f.client._normalMsg();f.client.sendPointer({kind:"tap",x:0,y:0});f.flush();
+ assert.equal(f.requests.filter(r=>!r[1]).length,1);
+});
+
+test("video pauses RFB demand, then forces a repaint on fallback",()=>{
+ const f=fixture();f.client._normalMsg();f.client.setVideoActive(true);
+ f.client.setStreamVisible(true);f.client._normalMsg();f.flush();
+ assert.equal(f.requests.length,0);
+ f.client.setVideoActive(false);
+ assert.equal(f.requests.length,1);
+ assert.equal(f.requests[0][1],false);
+});
+
+test("congestion and connection-first mode suppress extra refreshes",()=>{
+ for(const mode of ["smooth","auto"]){
+  const f=fixture();f.FakeRFB.messages.pointerEvent=()=>{};
+  f.client.setStreamMode(mode);f.client.reportNetworkSample(500);
+  f.client._normalMsg();f.client.sendPointer({kind:"tap",x:0,y:0});
+  assert.deepEqual([...f.timers.values()].map(t=>t.delay),[200]);
+ }
+});

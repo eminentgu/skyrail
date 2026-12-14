@@ -59,6 +59,8 @@
 
 **Connection credentials.** Screen Sharing authentication is separate from unlocking the Mac. Optionally remember the first successful login in the host Mac’s Keychain for automatic subsequent connections. Passwords are not stored in browser storage or chat history, and can be forgotten from the computer menu. Enter lock-screen passwords yourself in the remote display.
 
+[Optional WebRTC desktop video, system audio and TURN setup (Chinese)](docs/DESKTOP-MEDIA.md)
+
 **Web languages and weak connections.** Use the language button in the Web header to switch between English and Chinese. The single-app stream prioritizes current frames and lowers resolution and JPEG quality as delivery slows. Full desktop offers Auto, High quality, and Connection first. Auto reduces quality and frame rate on congestion, then recovers gradually; manual modes are not overridden by heartbeats. Picture quality depends on the negotiated encoding.
 
 **Image chat:** select a picture, paste a screenshot, or drop files into the conversation. Preview before sending and open sent images at a larger size. PNG / JPEG / WebP / GIF reach Codex as native visual input (20 MiB per image; general files remain 50 MiB). [Image help](SUPPORT.md#image-chat).

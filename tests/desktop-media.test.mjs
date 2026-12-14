@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtemp,mkdir,writeFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import path from "node:path";
+import {DesktopConsole} from "../packages/macos/desktop.mjs";
+import {mediaRequest} from "../packages/media/index.mjs";
+
+test("media requires authenticated screen sharing and an unlocked lease, and dies on replacement",async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),"desktop-media-"));
+  const desktop=new DesktopConsole({now:()=>0});
+  t.after(async()=>{desktop.close();await rm(root,{recursive:true,force:true})});
+  await mkdir(path.join(root,".data/rtc/bin"),{recursive:true});
+  await writeFile(path.join(root,".data/SkyrailVideo"),"");
+  await writeFile(path.join(root,".data/rtc/bin/python"),'#!/bin/sh\nread request\necho \'{"sdp":"fixture"}\'\nexec sleep 8\n',{mode:0o700});
+  const gate={ready:false,passwordAuth:false,destroy(){}};
+  const lease=desktop.lease={gate,clientId:"viewer",ticket:"valid",absolute:1,expires:1};
+  let locked=false;
+  const req=(options={})=>mediaRequest(desktop,()=>({available:true,locked}),root,
+    {clientId:"viewer",ticket:"valid",action:"config",...options});
+  await assert.rejects(req({ticket:"wrong"}),{status:409});
+  await assert.rejects(req(),{status:503});
+  gate.ready=true;
+  await assert.rejects(req(),{status:503});
+  gate.passwordAuth=true;
+  locked=true;
+  await assert.rejects(req(),{status:503});
+  locked=false;
+  const old={...process.env};
+  t.after(()=>{
+    for(const key of ["SKYRAIL_TURN_URL","SKYRAIL_TURN_SECRET","SKYRAIL_STUN_URL"])
+      if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];
+  });
+  process.env.SKYRAIL_STUN_URL="stun:fixture.invalid";
+  process.env.SKYRAIL_TURN_URL="turn:fixture.invalid";
+  process.env.SKYRAIL_TURN_SECRET="fixture-private";
+  const {servers}=await req();
+  assert.equal(servers.length,2);
+  assert.ok(servers[1].credential);
+  assert.notEqual(servers[1].username,(await req()).servers[1].username);
+  assert.ok(!JSON.stringify(servers).includes("fixture-private"));
+  const offer={action:"offer",id:"aaaaaaaaaaaaaaaa",offer:"m=video"};
+  await assert.rejects(req({...offer,offer:"m=application"}),{status:503});
+  assert.equal((await req(offer)).sdp,"fixture");
+  await req({...offer,action:"stop",id:"bbbbbbbbbbbbbbbb"});
+  assert.equal(lease.media.id,offer.id);
+  locked=true;
+  await new Promise(resolve=>setTimeout(resolve,1200));
+  assert.equal(lease.media,undefined);
+  locked=false;
+  await req(offer);
+  desktop.release();
+  assert.equal(lease.media,undefined);
+});

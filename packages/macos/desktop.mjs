@@ -58,6 +58,7 @@ export class DesktopConsole extends EventEmitter{
  release(){
   const lease=this.lease;if(!lease)return;this.lease=null;
   // Transport teardown, never replay buffered input into a replacement session.
+  lease.media?.stop();
   lease.gate?.destroy();lease.tcp?.destroy();lease.duplex?.destroy();lease.ws?.terminate();this.changed();
  }
  upgrade(req,socket,head,{host,token}){
