@@ -1,15 +1,29 @@
 """Exercise native hardware, signaling, ICE, DTLS, SRTP and decoding without capturing user data."""
 import asyncio
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
-from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+from aiortc import RTCIceServer, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+
+
+stun = os.getenv('SKYRAIL_TEST_STUN')
+
+
+def candidates(sdp):
+    if not stun:
+        return sdp
+    lines = [line for line in sdp.splitlines()
+             if not line.startswith('a=candidate:') or ' typ srflx' in line]
+    if not any(line.startswith('a=candidate:') for line in lines):
+        raise RuntimeError('STUN produced no mapped candidates')
+    return '\r\n'.join(lines) + '\r\n'
 
 
 async def check():
-    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[RTCIceServer(urls=stun)] if stun else []))
     for kind in ('video', 'audio'):
         peer.addTransceiver(kind, direction='recvonly')
     await peer.setLocalDescription(await peer.createOffer())
@@ -19,11 +33,11 @@ async def check():
         stdout=asyncio.subprocess.PIPE)
     try:
         height, fps, mbps = map(int, sys.argv[1:] or [720, 30, 3])
-        offer = dict(offer=peer.localDescription.sdp, servers=[], audio=True,
+        offer = dict(offer=candidates(peer.localDescription.sdp), servers=[dict(urls=stun)] if stun else [], audio=True,
                      video=dict(height=height, fps=fps, mbps=mbps))
         process.stdin.write(json.dumps(offer).encode() + b'\n')
         answer = json.loads(await process.stdout.readline())
-        await peer.setRemoteDescription(RTCSessionDescription(sdp=answer['sdp'], type='answer'))
+        await peer.setRemoteDescription(RTCSessionDescription(sdp=candidates(answer['sdp']), type='answer'))
         assert 'H264' in answer['sdp'] and 'opus' in answer['sdp'].lower()
         for receiver in peer.getReceivers():
             frame = await receiver.track.recv()

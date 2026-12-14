@@ -47,3 +47,11 @@ HTTPS 网关承担信令。默认没有第三方 ICE 服务器，媒体优先局
 固定码率目标不等于自适应带宽控制，弱网可关闭视频使用连接优先。系统音频使用 48 kHz 双声道 Opus。回环不衡量真实屏幕采集帧率、手机播放延迟或公网可达性。
 
 真机验收应在局域网和蜂窝网络分别拖动窗口、滚动小字、切换控制权和锁屏。通过浏览器 WebRTC 统计确认候选对是否为 relay，阻断媒体后确认屏幕共享仍能操作，断开后确认无采集进程残留。
+
+### 浏览器公网直连
+
+在项目根目录执行 `touch .data/cloudflare-stun`，下一次打开视频时浏览器和 Mac 会使用 Cloudflare 公共 STUN（UDP 3478）。删除该标记即可恢复默认。环境变量 SKYRAIL_STUN_URL 优先，设为空字符串可明确禁用。STUN 服务会看到公网映射，视频无需经由 STUN 转发。无需开放 VNC 端口。直连失败且未配置 TURN 时保留屏幕共享。
+
+播放后状态展示分辨率和呈现帧率。浏览器提供足够统计信息时，显示选中路径 P2P 或 TURN、网络往返时间及接收视频码率。P2P 也包括局域网连接。缺少候选信息时不推断路径。故障时显示失败阶段与 RFB。执行 `touch .data/rtc-debug` 可临时开启一小时的阶段日志，写入 .data/rtc-stage.log，不记录地址、SDP 或画面。
+
+可选测试 `SKYRAIL_TEST_STUN=stun:stun.cloudflare.com:3478 .data/rtc/bin/python packages/media/test_loopback.py 1080 60 8` 只交换公网映射候选并使用合成画面。需要网络支持 NAT 回环。手机验收需关闭 Wi-Fi，使用原 HTTPS 地址连接桌面，开启视频并观察 P2P、帧率和码率持续更新。
