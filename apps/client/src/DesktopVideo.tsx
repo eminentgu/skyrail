@@ -1,3 +1,4 @@
+import type { VideoProfile } from "./VideoSettings";
 import React, {useEffect, useRef} from "react";
 import type DesktopRFB from "./desktop-rfb.mjs";
 
@@ -7,11 +8,12 @@ type Props = {
   post: (path:string, data:object, signal?:AbortSignal) => Promise<any>;
   clientId:string;
   ticket:string;
+  profile:VideoProfile;
   audio:boolean;
   status:(value:string) => void;
 };
 
-export function DesktopVideo({client, screen, post, clientId, ticket, audio, status}:Props) {
+export function DesktopVideo({client, screen, post, clientId, ticket, audio, profile, status}:Props) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const el = video.current!;
@@ -62,7 +64,7 @@ export function DesktopVideo({client, screen, post, clientId, ticket, audio, sta
       });
       if (abort.signal.aborted) return;
       offered = true;
-      const answer = await request("offer",{audio,offer:peer.localDescription!.sdp});
+      const answer = await request("offer",{audio,video:profile,offer:peer.localDescription!.sdp});
       if (abort.signal.aborted) return;
       await peer.setRemoteDescription({type:"answer",sdp:answer.sdp});
       if (abort.signal.aborted) return;
@@ -74,7 +76,8 @@ export function DesktopVideo({client, screen, post, clientId, ticket, audio, sta
         Object.assign(el.style,{left:100*(r.left-box.left)/box.width+"%",top:100*(r.top-box.top)/box.height+"%",
           width:100*r.width/box.width+"%",height:100*r.height/box.height+"%"});
       };
-      const frame = () => {
+      let sampledAt = 0, presented = 0;
+      const frame:VideoFrameRequestCallback = (now, metadata) => {
         if (abort.signal.aborted) return;
         last = performance.now();
         if (++frames === 1) {
@@ -86,7 +89,14 @@ export function DesktopVideo({client, screen, post, clientId, ticket, audio, sta
           active = true;
           client.setVideoActive(true);
           el.style.opacity = "1";
-          status("active");
+          sampledAt = now;
+          presented = metadata.presentedFrames;
+          status(`WebRTC · ${el.videoWidth}×${el.videoHeight}`);
+        } else if (now - sampledAt >= 1000) {
+          const fps = Math.round((metadata.presentedFrames - presented) * 1000 / (now - sampledAt));
+          status(`WebRTC · ${el.videoWidth}×${el.videoHeight} · ${fps} FPS`);
+          sampledAt = now;
+          presented = metadata.presentedFrames;
         }
         el.requestVideoFrameCallback(frame);
       };
@@ -95,6 +105,6 @@ export function DesktopVideo({client, screen, post, clientId, ticket, audio, sta
     }
     void start().catch(()=>stop(true));
     return () => stop();
-  },[client,screen,post,clientId,ticket,audio,status]);
+  },[client,screen,post,clientId,ticket,audio,profile,status]);
   return <video ref={video} muted={!audio} playsInline style={{opacity:0,position:"absolute",pointerEvents:"none"}}/>;
 }

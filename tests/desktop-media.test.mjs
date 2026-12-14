@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import {DesktopConsole} from "../packages/macos/desktop.mjs";
-import {mediaRequest} from "../packages/media/index.mjs";
+import {mediaRequest, videoSettings} from "../packages/media/index.mjs";
 
 test("media requires authenticated screen sharing and an unlocked lease, and dies on replacement",async t=>{
   const root=await mkdtemp(path.join(tmpdir(),"desktop-media-"));
@@ -51,4 +51,15 @@ test("media requires authenticated screen sharing and an unlocked lease, and die
   await req(offer);
   desktop.release();
   assert.equal(lease.media,undefined);
+});
+
+test("desktop video allows independent resolution, frame rate and bitrate caps",()=>{
+  assert.deepEqual(videoSettings(),{height:720,fps:30,mbps:3});
+  assert.deepEqual(videoSettings({height:2160,fps:120}),{height:2160,fps:120,mbps:48});
+  for(const height of [540,720,1080,1440,2160])for(const fps of [15,30,60,90,120]){
+    const selected={height,fps,mbps:16};
+    assert.deepEqual(videoSettings(selected),selected);
+  }
+  for(const invalid of [null,[],{height:4320},{fps:240},{fps:'120'},{mbps:101},{mbps:-1},{mbps:0.5}])
+    assert.throws(()=>videoSettings(invalid),{status:400});
 });

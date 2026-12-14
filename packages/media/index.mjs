@@ -4,6 +4,17 @@ import {createHmac, randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import path from 'node:path';
 
+export function videoSettings(value={}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw Object.assign(Error('Invalid video settings'),{status:400});
+  const {height=720, fps=30, mbps=0} = value;
+  const base = new Map([[540,2],[720,3],[1080,6],[1440,12],[2160,24]]);
+  if (!base.has(height) || ![15,30,60,90,120].includes(fps) ||
+      !Number.isInteger(mbps) || mbps < 0 || mbps > 100)
+    throw Object.assign(Error('Invalid video settings'),{status:400});
+  return {height, fps, mbps:mbps || Math.round(base.get(height)*Math.sqrt(fps/30))};
+}
+
 function iceServers() {
   const {SKYRAIL_STUN_URL: stun, SKYRAIL_TURN_URL: turn, SKYRAIL_TURN_SECRET: secret} = process.env;
   const servers = [];
@@ -34,6 +45,7 @@ export async function mediaRequest(desktop, status, root, body) {
   if (action === 'config') return {servers:iceServers()};
   if (action !== 'offer' || typeof body.offer !== 'string' || body.offer.length > 48000 ||
       !/^[a-z0-9-]{16,64}$/i.test(id) || /m=application/.test(body.offer)) throw unavailable();
+  const video = videoSettings(body.video);
   lease.media?.stop();
   const child = spawn(python, ['-I',path.join(root,'packages/media/peer.py'),binary], {
     stdio:['pipe','pipe','ignore'], detached:true, env:{HOME:process.env.HOME,PATH:'/usr/bin:/bin'}
@@ -62,6 +74,6 @@ export async function mediaRequest(desktop, status, root, body) {
         resolve({sdp});
       } catch {stop()}
     });
-    child.stdin.write(JSON.stringify({offer:body.offer, audio:body.audio===true, servers:iceServers()})+'\n');
+    child.stdin.write(JSON.stringify({video, offer:body.offer, audio:body.audio===true, servers:iceServers()})+'\n');
   });
 }

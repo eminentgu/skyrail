@@ -48,7 +48,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
     var encoder: VTCompressionSession!
     var last: CVPixelBuffer?
     var lastTime = 0.0
-    func setup(_ w: Int, _ h: Int) {
+    func setup(_ w: Int, _ h: Int, fps: Int, mbps: Int) {
         let spec = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
         guard VTCompressionSessionCreate(allocator: nil, width: Int32(w), height: Int32(h),
             codecType: kCMVideoCodecType_H264, encoderSpecification: spec,
@@ -60,8 +60,8 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
             kVTCompressionPropertyKey_RealTime: true,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Baseline_AutoLevel,
-            kVTCompressionPropertyKey_AverageBitRate: 3000000,
-            kVTCompressionPropertyKey_ExpectedFrameRate: 30,
+            kVTCompressionPropertyKey_AverageBitRate: mbps * 1_000_000,
+            kVTCompressionPropertyKey_ExpectedFrameRate: fps,
             kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 1.0
         ]
         guard VTSessionSetProperties(encoder, propertyDictionary: props as CFDictionary) == noErr else { exit(4) }
@@ -90,21 +90,41 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
 
 @main struct Host {
     static func main() async throws {
+        func option(_ key: String, _ fallback: Int) -> Int {
+            let args = CommandLine.arguments
+            guard let i = args.firstIndex(of: key) else { return fallback }
+            guard i+1 < args.count, let value = Int(args[i+1]) else { exit(9) }
+            return value
+        }
+        let fps = option("--fps", 30), mbps = option("--mbps", 3)
+        let height = option("--height", 720), width = height * 16 / 9
+        guard [540,720,1080,1440,2160].contains(height), [15,30,60,90,120].contains(fps),
+              (1...100).contains(mbps) else { exit(9) }
         let capture = Capture()
         if CommandLine.arguments.contains("--test-pattern") {
-            capture.setup(640, 360)
+            capture.setup(width, height, fps: fps, mbps: mbps)
             var image: CVPixelBuffer?
-            CVPixelBufferCreate(nil, 640, 360, kCVPixelFormatType_32BGRA, nil, &image)
+            CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image)
             guard let image else { exit(7) }
             CVPixelBufferLockBaseAddress(image, [])
-            memset(CVPixelBufferGetBaseAddress(image), 100, CVPixelBufferGetDataSize(image))
+            for plane in 0...1 {
+                memset(CVPixelBufferGetBaseAddressOfPlane(image, plane), plane == 0 ? 100 : 128,
+                       CVPixelBufferGetBytesPerRowOfPlane(image, plane) * CVPixelBufferGetHeightOfPlane(image, plane))
+            }
             CVPixelBufferUnlockBaseAddress(image, [])
             let tone = (0..<1920).map { Float(sin(Double($0 % 960) * Double.pi / 48) * 0.2) }
             let audio = tone.withUnsafeBytes { Data($0) }
-            for _ in 0..<300 {
+            var audioFrames = 0
+            let start = ProcessInfo.processInfo.systemUptime
+            for n in 0..<(fps * 8) {
                 capture.encode(image)
-                send(2, audio)
-                try await Task.sleep(nanoseconds: 20_000_000)
+                while audioFrames * fps < (n+1) * 50 {
+                    send(2, audio)
+                    audioFrames += 1
+                }
+                let delay = start + Double(n+1) / Double(fps) - ProcessInfo.processInfo.systemUptime
+                if delay > 0 { usleep(UInt32(delay * 1_000_000)) }
             }
             VTCompressionSessionCompleteFrames(capture.encoder, untilPresentationTimeStamp: .invalid)
             return
@@ -113,17 +133,20 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard content.displays.count == 1, let display = content.displays.first else { exit(2) }
         let config = SCStreamConfiguration()
-        let scale = min(1, 1280 / Double(display.width), 720 / Double(display.height))
+        // SCDisplay dimensions are points on Retina displays.
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let scale = min(Double(filter.pointPixelScale), Double(width)/Double(display.width),
+                        Double(height)/Double(display.height))
         config.width = Int(Double(display.width) * scale) & ~1
         config.height = Int(Double(display.height) * scale) & ~1
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
         config.queueDepth = 3
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.capturesAudio = CommandLine.arguments.contains("--audio")
         config.sampleRate = 48000
         config.channelCount = 2
-        capture.setup(config.width, config.height)
-        let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []),
+        capture.setup(config.width, config.height, fps: fps, mbps: mbps)
+        let stream = SCStream(filter: filter,
                               configuration: config, delegate: capture)
         let queue = DispatchQueue(label: "skyrail.video")
         try stream.addStreamOutput(capture, type: .screen, sampleHandlerQueue: queue)

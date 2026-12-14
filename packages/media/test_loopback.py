@@ -2,6 +2,7 @@
 import asyncio
 import json
 import sys
+import time
 from pathlib import Path
 
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
@@ -17,7 +18,9 @@ async def check():
         '.data/SkyrailVideo', '--test-pattern', stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE)
     try:
-        offer = dict(offer=peer.localDescription.sdp, servers=[], audio=True)
+        height, fps, mbps = map(int, sys.argv[1:] or [720, 30, 3])
+        offer = dict(offer=peer.localDescription.sdp, servers=[], audio=True,
+                     video=dict(height=height, fps=fps, mbps=mbps))
         process.stdin.write(json.dumps(offer).encode() + b'\n')
         answer = json.loads(await process.stdout.readline())
         await peer.setRemoteDescription(RTCSessionDescription(sdp=answer['sdp'], type='answer'))
@@ -25,7 +28,16 @@ async def check():
         for receiver in peer.getReceivers():
             frame = await receiver.track.recv()
             if receiver.track.kind == 'video':
-                assert (frame.width, frame.height) == (640, 360)
+                assert (frame.width, frame.height) == (height * 16 // 9, height)
+                print(frame.width, frame.height, 'target', fps, 'fps', mbps, 'Mbps')
+                for _ in range(8):
+                    await receiver.track.recv()
+                start = time.monotonic()
+                count = 0
+                while time.monotonic() - start < 3:
+                    await receiver.track.recv()
+                    count += 1
+                print('decoded fps over 3 seconds', round(count / (time.monotonic() - start), 1))
             else:
                 assert frame.sample_rate == 48000
                 assert any(bytes(frame.planes[0]))

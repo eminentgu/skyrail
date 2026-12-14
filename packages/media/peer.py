@@ -77,6 +77,9 @@ async def main():
     print(json.dumps({'sdp': pc.localDescription.sdp}), flush=True)
     await asyncio.wait_for(connected.wait(), 12)
     args = [sys.argv[1]]
+    if 'video' in request:
+        for key in ('height', 'fps', 'mbps'):
+            args.extend(['--' + key, str(int(request['video'][key]))])
     if audio:
         args.append('--audio')
     if '--test-pattern' in sys.argv[2:]:
