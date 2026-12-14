@@ -31,11 +31,18 @@ test("media requires authenticated screen sharing and an unlocked lease, and die
     for(const key of ["SKYRAIL_TURN_URL","SKYRAIL_TURN_SECRET","SKYRAIL_STUN_URL"])
       if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];
   });
+  for(const key of ["SKYRAIL_TURN_URL","SKYRAIL_TURN_SECRET","SKYRAIL_STUN_URL"]) delete process.env[key];
+  assert.deepEqual((await req()).servers,[]);
+  await writeFile(path.join(root,'.data/cloudflare-stun'),"");
+  assert.deepEqual((await req()).servers,[{urls:"stun:stun.cloudflare.com:3478"}]);
+  process.env.SKYRAIL_STUN_URL="";
+  assert.deepEqual((await req()).servers,[]);
   process.env.SKYRAIL_STUN_URL="stun:fixture.invalid";
   process.env.SKYRAIL_TURN_URL="turn:fixture.invalid";
   process.env.SKYRAIL_TURN_SECRET="fixture-private";
   const {servers}=await req();
   assert.equal(servers.length,2);
+  assert.equal(servers[0].urls,"stun:fixture.invalid");
   assert.ok(servers[1].credential);
   assert.notEqual(servers[1].username,(await req()).servers[1].username);
   assert.ok(!JSON.stringify(servers).includes("fixture-private"));
@@ -62,4 +69,23 @@ test("desktop video allows independent resolution, frame rate and bitrate caps",
   }
   for(const invalid of [null,[],{height:4320},{fps:240},{fps:'120'},{mbps:101},{mbps:-1},{mbps:0.5}])
     assert.throws(()=>videoSettings(invalid),{status:400});
+});
+
+import {videoStats} from "../apps/client/src/video-stats.mjs";
+
+test("video metrics use the selected ICE pair and handle missing stats or counter resets",()=>{
+  const report = new Map([
+    ["transport",{type:"transport",selectedCandidatePairId:"selected"}],
+    ["unused",{type:"candidate-pair",state:"succeeded",localCandidateId:"relay"}],
+    ["selected",{type:"candidate-pair",localCandidateId:"local",remoteCandidateId:"remote",currentRoundTripTime:0.032}],
+    ["local",{candidateType:"host"}],["remote",{candidateType:"srflx"}],
+    ["video",{type:"inbound-rtp",kind:"video",transportId:"transport",timestamp:2000,id:"v",bytesReceived:1100000}]
+  ]);
+  const prev={timestamp:1000,id:"v",bytesReceived:100000};
+  assert.equal(videoStats(report,prev).label,"P2P · RTT 32 ms · 8.0 Mbps");
+  report.get("remote").candidateType="relay";
+  assert.equal(videoStats(report,{...prev,bytesReceived:2000000}).label,"TURN · RTT 32 ms");
+  report.delete("remote");
+  assert.equal(videoStats(report).label,"RTT 32 ms");
+  assert.equal(videoStats(new Map()).label,"");
 });

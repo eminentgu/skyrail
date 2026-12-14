@@ -1,14 +1,29 @@
 """One send-only peer. Signaling is confined to the parent's stdio."""
 import asyncio
 import json
+import os
 import struct
 import sys
 import time
 from fractions import Fraction
+from pathlib import Path
 
 import av
 from aiortc import (MediaStreamTrack, RTCConfiguration, RTCIceServer,
                     RTCPeerConnection, RTCRtpSender, RTCSessionDescription)
+
+
+def trace(event):
+    if '--test-pattern' in sys.argv:
+        return
+    target = Path(__file__).resolve().parents[2] / '.data' / 'rtc-stage.log'
+    try:
+        if time.time() > target.with_name('rtc-debug').stat().st_mtime + 3600:
+            return
+        with os.fdopen(os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'a') as log:
+            print(time.strftime('%H:%M:%S'), os.getpid(), event, file=log)
+    except OSError:
+        pass
 
 
 class Track(MediaStreamTrack):
@@ -19,6 +34,19 @@ class Track(MediaStreamTrack):
 
     async def recv(self):
         return await self.frames.get()
+
+
+async def enqueue(track, frame):
+    # A single pipe read can deliver several frames. Give the sender a
+    # scheduling turn before treating a short burst as a stalled connection.
+    if not track.frames.full():
+        track.frames.put_nowait(frame)
+        return
+    try:
+        await asyncio.wait_for(track.frames.put(frame), timeout=0.15)
+    except asyncio.TimeoutError:
+        trace(track.kind + ' stalled')
+        raise
 
 
 async def pump(reader, video, audio):
@@ -32,13 +60,15 @@ async def pump(reader, video, audio):
             raise ValueError('invalid sample')
         data = await reader.readexactly(size)
         if kind == 1:
+            if last == -1:
+                trace('first video')
             frame = av.Packet(data)
             last = max(last + 1, int((time.monotonic() - start) * 90000))
             frame.pts = last
             frame.time_base = Fraction(1, 90000)
             # Never drop arbitrary interdependent H264 packets. Fail back to
             # screen sharing if the sender cannot drain the bounded queue.
-            video.frames.put_nowait(frame)
+            await enqueue(video, frame)
         elif audio and size % 8 == 0:
             frame = av.AudioFrame(format='fltp', layout='stereo', samples=size // 8)
             frame.planes[0].update(data[:size // 2])
@@ -48,11 +78,13 @@ async def pump(reader, video, audio):
             frame.sample_rate = 48000
             frame.time_base = Fraction(1, 48000)
             for converted in resampler.resample(frame):
-                audio.frames.put_nowait(converted)
+                await enqueue(audio, converted)
 
 
 async def main():
+    trace('started')
     request = json.loads(sys.stdin.readline())
+    trace('offer iceServers=' + str(len(request['servers'])))
     pc = RTCPeerConnection(RTCConfiguration(
         iceServers=[RTCIceServer(**s) for s in request['servers']]))
     video = Track('video')
@@ -62,6 +94,7 @@ async def main():
 
     @pc.on('connectionstatechange')
     def state():
+        trace('peer ' + pc.connectionState)
         if pc.connectionState == 'connected':
             connected.set()
         if pc.connectionState in ('closed', 'failed', 'disconnected'):
@@ -74,6 +107,10 @@ async def main():
                                              if c.mimeType.lower() == codec.lower()])
     await pc.setRemoteDescription(RTCSessionDescription(sdp=request['offer'], type='offer'))
     await pc.setLocalDescription(await pc.createAnswer())
+    candidates = [line for line in request['offer'].splitlines() if line.startswith('a=candidate:')]
+    ice = pc.getTransceivers()[0].sender.transport.transport
+    trace(f'answer offered={len(candidates)} mdns={sum(".local " in line for line in candidates)} '
+          f'remote={len(ice.getRemoteCandidates())} local={len(ice.iceGatherer.getLocalCandidates())}')
     print(json.dumps({'sdp': pc.localDescription.sdp}), flush=True)
     await asyncio.wait_for(connected.wait(), 12)
     args = [sys.argv[1]]
@@ -86,6 +123,7 @@ async def main():
         args.append('--test-pattern')
     child = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE,
                                                  stdin=asyncio.subprocess.DEVNULL)
+    trace('capture launched')
     try:
         parent = asyncio.StreamReader()
         await asyncio.get_running_loop().connect_read_pipe(
@@ -99,10 +137,20 @@ async def main():
             task.cancel()
     finally:
         if child.returncode is None:
+            try:
+                await asyncio.wait_for(child.wait(), 0.1)
+            except asyncio.TimeoutError:
+                pass
+        trace('capture exit ' + str(child.returncode))
+        if child.returncode is None:
             child.kill()
         await child.communicate()
         await pc.close()
 
 
 if __name__ == '__main__':
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except Exception as exc:
+        trace(type(exc).__name__)
+        raise

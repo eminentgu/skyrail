@@ -15,10 +15,11 @@ export function videoSettings(value={}) {
   return {height, fps, mbps:mbps || Math.round(base.get(height)*Math.sqrt(fps/30))};
 }
 
-function iceServers() {
+function iceServers(root) {
   const {SKYRAIL_STUN_URL: stun, SKYRAIL_TURN_URL: turn, SKYRAIL_TURN_SECRET: secret} = process.env;
   const servers = [];
-  if (stun) servers.push({urls:stun});
+  const url = stun ?? (existsSync(path.join(root,'.data/cloudflare-stun')) ? 'stun:stun.cloudflare.com:3478' : '');
+  if (url) servers.push({urls:url});
   if (turn && secret) {
     const username = Math.floor(Date.now()/1000 + 3600) + ':' + randomUUID();
     servers.push({urls:turn, username, credential:createHmac('sha1',secret).update(username).digest('base64')});
@@ -42,7 +43,7 @@ export async function mediaRequest(desktop, status, root, body) {
     return state.available && !state.locked;
   };
   if (!existsSync(binary) || !existsSync(python) || !permitted()) throw unavailable();
-  if (action === 'config') return {servers:iceServers()};
+  if (action === 'config') return {servers:iceServers(root)};
   if (action !== 'offer' || typeof body.offer !== 'string' || body.offer.length > 48000 ||
       !/^[a-z0-9-]{16,64}$/i.test(id) || /m=application/.test(body.offer)) throw unavailable();
   const video = videoSettings(body.video);
@@ -74,6 +75,6 @@ export async function mediaRequest(desktop, status, root, body) {
         resolve({sdp});
       } catch {stop()}
     });
-    child.stdin.write(JSON.stringify({video, offer:body.offer, audio:body.audio===true, servers:iceServers()})+'\n');
+    child.stdin.write(JSON.stringify({video, offer:body.offer, audio:body.audio===true, servers:iceServers(root)})+'\n');
   });
 }
